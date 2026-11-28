@@ -55,3 +55,20 @@ test('notification clicks navigate only to permitted same-origin approval views'
  let pending;handlers.notificationclick({notification:{data:{url:'https://evil.test'},close:()=>closed++},waitUntil:p=>pending=p});await pending;
  assert.equal(closed,1);assert.deepEqual(navigated,['https://example.test/?approval=all']);
 });
+test('test receipts distinguish receive from display and repeated alerts request sound',async()=>{
+ const handlers={},shown=[],receipts=[];
+ vm.runInNewContext(worker,{URL,fetch:async(path,options)=>{assert.equal(path,'/api/push/receipt');receipts.push(JSON.parse(options.body));return {ok:true}},self:{location:{origin:'https://example.test'},registration:{showNotification:async(title,options)=>shown.push(options)},addEventListener:(name,fn)=>handlers[name]=fn}});
+ const receipt={testId:'a'.repeat(43),receiptToken:'b'.repeat(43)};let pending;
+ handlers.push({data:{json:()=>({tag:'rama-push-test',receipt})},waitUntil:p=>pending=p});await pending;
+ assert.deepEqual(receipts.map(r=>r.stage).sort(),['displayed','received']);assert.equal(shown[0].renotify,true);assert.equal(shown[0].silent,false);assert.match(shown[0].tag,/^rama-push-test-/);assert.ok(!JSON.stringify(shown).includes(receipt.receiptToken));
+});
+test('failure to send diagnostics never prevents a local push alert',async()=>{
+ const handlers={},shown=[];
+ vm.runInNewContext(worker,{URL,fetch:async()=>{throw Error('offline')},self:{location:{origin:'https://example.test'},registration:{showNotification:async(title,options)=>shown.push(options)},addEventListener:(name,fn)=>handlers[name]=fn}});
+ let pending;handlers.push({data:{json:()=>({tag:'rama-push-test',receipt:{testId:'a'.repeat(43),receiptToken:'b'.repeat(43)}})},waitUntil:p=>pending=p});await pending;assert.equal(shown.length,1);
+});
+test('browser display errors produce a failure receipt instead of a false confirmation',async()=>{
+ const handlers={},receipts=[];
+ vm.runInNewContext(worker,{URL,fetch:async(path,options)=>{receipts.push(JSON.parse(options.body));return {ok:true}},self:{location:{origin:'https://example.test'},registration:{showNotification:async()=>{throw {name:'NotAllowedError'}}},addEventListener:(name,fn)=>handlers[name]=fn}});
+ let pending;handlers.push({data:{json:()=>({tag:'rama-push-test',receipt:{testId:'a'.repeat(43),receiptToken:'b'.repeat(43)}})},waitUntil:p=>pending=p});await pending;assert.equal(receipts.some(r=>r.stage==='displayed'),false);assert.equal(receipts.find(r=>r.stage==='failed').error,'NotAllowedError');
+});

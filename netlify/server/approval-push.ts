@@ -1,3 +1,4 @@
+import {createPushDiagnostics,type TestReceipt} from './push-diagnostics';
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {getStore} from '@netlify/blobs';
 import * as webpush from 'web-push';
@@ -33,7 +34,7 @@ export function createApprovalPush(deps:{store:PushStore;keys:()=>Promise<Keys>;
  async function register(id:string,identity:Identity,input:unknown){const subscription=validateSubscription(input),endpointHash=hash(subscription.endpoint);await edit(items=>{const others=items.filter(d=>d.id!==id&&d.endpointHash!==endpointHash&&now()-d.updated<180*86400000);if(others.length>=16)throw Error('Device limit reached. Disable an unused device first.');return [...others,{id,identity,endpointHash,sealed:sealPush(subscription),updated:now()}]});}
  async function removeDevice(id:string){await edit(items=>items.filter(d=>d.id!==id))}
  async function removeUser(userId:string){await edit(items=>items.filter(d=>d.identity.userId!==userId))}
- async function notify(events:ApprovalPushEvent[],onlyDevice?:string,test=false){let sent=0,failed=0;const items=(await devices()).filter(d=>!onlyDevice||d.id===onlyDevice);if(!items.length||!events.length)return {sent,failed};
+ async function notify(events:ApprovalPushEvent[],onlyDevice?:string,test=false,receipt?:TestReceipt){let sent=0,failed=0;const items=(await devices()).filter(d=>!onlyDevice||d.id===onlyDevice);if(!items.length||!events.length)return {sent,failed};
  const keys=await deps.keys();const permissions=new Map<string,boolean>();
  async function deliver(device:Device){
   const claimed:{key:string;lease:string;event:ApprovalPushEvent}[]=[];
@@ -43,7 +44,7 @@ export function createApprovalPush(deps:{store:PushStore;keys:()=>Promise<Keys>;
   }
   if(!claimed.length)return;
   const kinds=new Set(claimed.map(c=>c.event.kind)),kind=kinds.size===1?claimed[0].event.kind:'all';
-  try{await deps.send(openPush<Subscription>(device.sealed),JSON.stringify({title:'RAMA Derm Sx',body:test?'Test notification: this device is connected.':'A request needs your approval.',kind,url:'/?approval='+kind,tag:test?'rama-push-test':'rama-approvals'}),keys,test?'rama-push-test':'rama-approvals');sent++;
+  try{await deps.send(openPush<Subscription>(device.sealed),JSON.stringify({title:'RAMA Derm Sx',body:test?'Test notification: this device is connected.':'A request needs your approval.',kind,url:'/?approval='+kind,tag:test?'rama-push-test':'rama-approvals',...(test&&receipt?{receipt}:{})}),keys,test?'rama-push-test':'rama-approvals');sent++;
    for(const c of claimed){const row=await deps.store.read(c.key);if(row?.data.lease===c.lease)await deps.store.write(c.key,{status:'sent',at:now()},row.etag)}
   }catch(error){failed++;const code=(error as {statusCode?:number}).statusCode;
    if(code===404||code===410){await edit(current=>current.filter(d=>!(d.id===device.id&&d.endpointHash===device.endpointHash)));return;}
@@ -94,8 +95,14 @@ export async function handleApprovalPush(request:Request){
  }
  if(body.action==='test'){
   if(!deviceId||!(await service.devices()).some(d=>d.id===deviceId&&d.identity.userId===user.userId))return json({error:'Enable this device first.'},400);
-  const result=await service.notify([{kind:canSchedule?'leave':'clinical',reference:'test-'+randomBytes(8).toString('hex'),submitted:new Date().toISOString()}],deviceId,true);
-  return json({ok:result.sent>0,...result},result.sent?200:503);
+  const diagnostics=createPushDiagnostics(pushStore()),receipt=await diagnostics.start(deviceId);
+  const result=await service.notify([{kind:canSchedule?'leave':'clinical',reference:'test-'+receipt.testId,submitted:new Date().toISOString()}],deviceId,true,receipt);
+  if(result.sent)await diagnostics.accepted(receipt.testId);
+  return json({ok:result.sent>0,...result,testId:receipt.testId,stage:result.sent?'provider-accepted':'failed',...(!result.sent?{error:'The test was not accepted. Repair the notification connection and try again.'}:{})},result.sent?200:503);
+ }
+ if(body.action==='testStatus'){
+  if(!deviceId||!(await service.devices()).some(d=>d.id===deviceId&&d.identity.userId===user.userId))return json({error:'Enable this device first.'},400);
+  const status=await createPushDiagnostics(pushStore()).status(body.testId,deviceId);return status?json(status):json({error:'This test is unavailable. Send a new test.'},404);
  }
  if(body.action==='retry'){
   if(!deviceId||!(await service.devices()).some(d=>d.id===deviceId&&d.identity.userId===user.userId))return json({error:'Enable this device first.'},400);
@@ -104,4 +111,11 @@ export async function handleApprovalPush(request:Request){
  }
  return json({error:'Unknown notification action.'},400);
  }catch{return json({error:'Notifications are temporarily unavailable. Your approval inbox is unchanged.'},503)}
+}
+
+// This endpoint accepts only a short-lived random capability delivered inside the encrypted test push.
+// It returns no account or notification data, and works even when the browser session has expired.
+export async function handlePushReceipt(request:Request){
+ if(!pushDeliveryAllowed(request)||request.method!=='POST'||request.headers.get('origin')!==siteOrigin())return json({error:'Invalid receipt.'},403);
+ try{const reader=request.body?.getReader();if(!reader)return json({error:'Invalid receipt.'},400);let size=0,text='';const decoder=new TextDecoder();while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2048){await reader.cancel();return json({error:'Invalid receipt.'},413)}text+=decoder.decode(value,{stream:true})}const input=JSON.parse(text+decoder.decode());const accepted=await createPushDiagnostics(pushStore()).receipt(input);return new Response(null,{status:accepted?204:404,headers:{'Cache-Control':'no-store'}})}catch{return json({error:'Receipt unavailable.'},503)}
 }

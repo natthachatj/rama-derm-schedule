@@ -1,4 +1,4 @@
-import {handleApprovalPush,notifyApprovals,forgetPushDevice,forgetPushUser} from '../server/approval-push';
+import {handleApprovalPush,handlePushReceipt,notifyApprovals,forgetPushDevice,forgetPushUser} from '../server/approval-push';
 import {handleClinical} from '../server/clinical/handler';
 import {clinicalGoogleStart,clinicalGoogleCallback} from '../server/clinical/google';
 import {thaiHolidayResponse} from '../../lib/thai-holidays';
@@ -14,6 +14,7 @@ const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Contr
 async function dispatch(request:Request,context?:{ip?:string}){try{const path=new URL(request.url).pathname;const user=()=>getAuthenticatedUser(request);const api=createScheduleApi({load:loadSnapshot,save:saveSnapshot,getUser:user,adminEmail:()=>process.env.ADMIN_EMAIL,validateFellows:validatePasswordUsernames,approvalPending:events=>notifyApprovals(events,request)});
  if(path==='/auth/clinical/google/start'&&request.method==='GET')return await clinicalGoogleStart(request);
  if(path==='/auth/clinical/google/callback'&&request.method==='GET')return await clinicalGoogleCallback(request);
+ if(path==='/api/push/receipt')return await handlePushReceipt(request);
  if(path==='/api/push')return await handleApprovalPush(request);
  if(path.startsWith('/api/clinical/'))return await handleClinical(request);
  if(path.startsWith('/auth/password/')||path==='/api/admin/accounts')return await handlePasswordAuth(request,context?.ip||'unknown');
@@ -43,6 +44,6 @@ async function dispatch(request:Request,context?:{ip?:string}){try{const path=ne
  }
  return json({error:'Not found.'},404);
  }catch{return json({error:'The service is unavailable. Please contact the administrator.'},503)}}
-export const config={path:['/api/push','/api/clinical/*','/auth/clinical/google/start','/auth/clinical/google/callback','/api/admin/thai-holidays','/auth/password/login','/auth/password/change','/auth/password/status','/api/admin/accounts','/api/auth/methods','/auth/email/request','/auth/email/verify','/api/schedule','/api/schedule/version','/api/schedule/pdf','/auth/session/revoke','/api/admin/backup','/api/admin/import','/auth/google/start','/auth/google/callback','/auth/logout']};
+export const config={path:['/api/push/receipt','/api/push','/api/clinical/*','/auth/clinical/google/start','/auth/clinical/google/callback','/api/admin/thai-holidays','/auth/password/login','/auth/password/change','/auth/password/status','/api/admin/accounts','/api/auth/methods','/auth/email/request','/auth/email/verify','/api/schedule','/api/schedule/version','/api/schedule/pdf','/auth/session/revoke','/api/admin/backup','/api/admin/import','/auth/google/start','/auth/google/callback','/auth/logout']};
 
 export default async function handler(request:Request,context?:{ip?:string}){const response=await dispatch(request,context);try{return await renewSessionResponse(request,response)}catch{return response}}
