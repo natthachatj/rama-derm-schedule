@@ -1,3 +1,4 @@
+import {safeApprovalReturn} from '../../lib/approval-navigation';
 import {createHmac, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
 import {getStore} from '@netlify/blobs';
 import {cookies, cookie, signPayload, verifyPayload, sessionCookie, siteOrigin} from './auth';
@@ -70,7 +71,7 @@ export function createEmailAuth(deps:{store:AuthStore;lookup:typeof registeredId
    const row=await deps.store.read(key);if(row?.data.id===id)await deps.store.write(key,{...row.data,used:true},row.etag);
    throw new AuthError('Unable to send a code right now. Please try again later or use Google.',503);
   }}
-  const token=await signPayload({email,id,remember:data.remember!==false},'email-otp',TTL);
+  const token=await signPayload({email,id,remember:data.remember!==false,next:safeApprovalReturn(data.next)},'email-otp',TTL);
   return json({ok:true,expiresIn:TTL,resendAfter:60,message:'If this email is registered with the program, a code will arrive shortly.'},200,{'Set-Cookie':cookie(TRANSACTION,token,TTL)});
  }
  async function verifyCode(request:Request,ip:string){
@@ -91,7 +92,7 @@ export function createEmailAuth(deps:{store:AuthStore;lookup:typeof registeredId
    const headers=new Headers({'Cache-Control':'no-store','Content-Type':'application/json'});
    headers.append('Set-Cookie',await sessionCookie({sub:`email:${email}`,email,name:identity.name,email_verified:true},transaction.remember!==false,deps.sessionStore));
    headers.append('Set-Cookie',cookie(TRANSACTION,'',0));
-   return new Response(JSON.stringify({ok:true,redirect:'/'}),{headers});
+   return new Response(JSON.stringify({ok:true,redirect:safeApprovalReturn(transaction.next)}),{headers});
   }
   throw invalid();
  }

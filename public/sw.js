@@ -3,7 +3,7 @@
 const CACHE = 'rama-derm-public-__BUILD_ID__';
 // Filled with exact public build paths; no runtime API or private file patterns.
 const BUILD_ASSETS = /*BUILD_ASSETS*/ [];
-const PUBLIC_FILES = ['/offline.html', '/icons/app-192.png', '/icons/app-512.png'];
+const PUBLIC_FILES = ['/offline.html', '/icons/app-teal-192.png', '/icons/app-teal-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(PUBLIC_FILES)));
 });
@@ -30,4 +30,34 @@ self.addEventListener('fetch', event => {
   } else if (PUBLIC_FILES.includes(url.pathname)) {
     event.respondWith(caches.match(url.pathname).then(cached => cached || fetch(event.request)));
   }
+});
+
+// The Enable notifications tap explicitly activates an updated push-capable worker.
+self.addEventListener('message', event => {
+  if (event.data?.type === 'RAMA_ACTIVATE_PUSH') event.waitUntil(self.skipWaiting());
+});
+self.addEventListener('push', event => {
+  let input = {};
+  try { input = event.data?.json() || {}; } catch { /* Always show a generic notification. */ }
+  const kind = ['leave', 'presentation', 'clinical'].includes(input.kind) ? input.kind : 'all';
+  const test = input.tag === 'rama-push-test';
+  // Deliberately ignore titles, bodies, URLs and identifiers supplied in a push payload.
+  event.waitUntil(self.registration.showNotification('RAMA Derm Sx', {
+    body: test ? 'Test notification: this device is connected.' : 'A request needs your approval.',
+    icon: '/icons/app-teal-192.png',
+    tag: test ? 'rama-push-test' : 'rama-approvals',
+    data: { url: '/?approval=' + kind }
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const value = event.notification.data?.url;
+  const allowed = ['/?approval=leave', '/?approval=presentation', '/?approval=clinical', '/?approval=all'];
+  const url = new URL(allowed.includes(value) ? value : '/?approval=all', self.location.origin).href;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    const existing = windows.find(client => new URL(client.url).origin === self.location.origin);
+    if (existing) { await existing.navigate(url); return existing.focus(); }
+    return self.clients.openWindow(url);
+  })());
 });
