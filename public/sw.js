@@ -41,13 +41,29 @@ self.addEventListener('push', event => {
   try { input = event.data?.json() || {}; } catch { /* Always show a generic notification. */ }
   const kind = ['leave', 'presentation', 'clinical'].includes(input.kind) ? input.kind : 'all';
   const test = input.tag === 'rama-push-test';
-  // Deliberately ignore titles, bodies, URLs and identifiers supplied in a push payload.
-  event.waitUntil(self.registration.showNotification('RAMA Derm Sx', {
-    body: test ? 'Test notification: this device is connected.' : 'A request needs your approval.',
-    icon: '/icons/app-teal-192.png',
-    tag: test ? 'rama-push-test' : 'rama-approvals',
-    data: { url: '/?approval=' + kind }
-  }));
+  const receipt = test && /^[A-Za-z0-9_-]{43}$/.test(input.receipt?.testId || '') && /^[A-Za-z0-9_-]{43}$/.test(input.receipt?.receiptToken || '') ? input.receipt : null;
+  async function report(stage, error) {
+    if (!receipt) return;
+    try { await fetch('/api/push/receipt', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({testId:receipt.testId,receiptToken:receipt.receiptToken,stage,error}),cache:'no-store',signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined}); } catch { /* Receipt failure must never prevent an alert. */ }
+  }
+  event.waitUntil((async () => {
+    const received = report('received');
+    try {
+      // Fixed generic content; never display arbitrary titles, bodies, links or identifiers.
+      await self.registration.showNotification('RAMA Derm Sx', {
+        body: test ? 'Test notification: this device is connected.' : 'A request needs your approval.',
+        icon: '/icons/app-teal-192.png',
+        tag: test ? 'rama-push-test-' + (receipt ? receipt.testId.slice(0,12) : Date.now()) : 'rama-approvals',
+        renotify: true,
+        silent: false,
+        vibrate: [200, 100, 200],
+        data: { url: '/?approval=' + kind }
+      });
+      await Promise.allSettled([received, report('displayed')]);
+    } catch (error) {
+      await Promise.allSettled([received, report('failed', error?.name)]);
+    }
+  })());
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
