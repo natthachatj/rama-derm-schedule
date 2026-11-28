@@ -1,3 +1,4 @@
+import {safeApprovalReturn} from '../../lib/approval-navigation';
 import {createHmac,randomBytes,randomUUID,scrypt as derive,timingSafeEqual} from 'node:crypto';
 import {cookies,cookie,getAuthenticatedUser,sessionCookie,signPayload,verifyPayload,siteOrigin} from './auth';
 import {passwordStore,type PasswordStore,type PasswordAccount,type Registry,type AccountTarget,accountUsername,validateAccountNames} from './password-store';
@@ -40,23 +41,23 @@ export function createPasswordAuth(deps:{store:PasswordStore;getUser:(request:Re
   // Re-read after expensive hashing so a concurrent reset cannot issue a stale session.
   const current=(await registry()).accounts.find(a=>a.id===account.id);
   if(!current||current.version!==account.version||current.disabled)throw denied();
-  if(current.mustChange){const token=await signPayload({sub:current.id,version:current.version,remember:data.remember!==false},'password-change',600);return json({mustChange:true,redirect:'/password'},200,{'Set-Cookie':cookie(CHANGE,token,600)})}
-  return json({ok:true,redirect:'/'},200,{'Set-Cookie':await session(current,data.remember!==false)});
+  if(current.mustChange){const token=await signPayload({sub:current.id,version:current.version,remember:data.remember!==false,next:safeApprovalReturn(data.next)},'password-change',600);return json({mustChange:true,redirect:'/password'},200,{'Set-Cookie':cookie(CHANGE,token,600)})}
+  return json({ok:true,redirect:safeApprovalReturn(data.next)},200,{'Set-Cookie':await session(current,data.remember!==false)});
  }
  async function changeIdentity(request:Request){
-  const token=cookies(request)[CHANGE];if(token){try{const p=await verifyPayload(token,'password-change');const account=(await registry()).accounts.find(a=>a.id===p.sub&&a.version===p.version&&!a.disabled&&a.mustChange);if(account)return {account,forced:true,remember:p.remember!==false}}catch{/* A normal session may still be valid. */}}
+  const token=cookies(request)[CHANGE];if(token){try{const p=await verifyPayload(token,'password-change');const account=(await registry()).accounts.find(a=>a.id===p.sub&&a.version===p.version&&!a.disabled&&a.mustChange);if(account)return {account,forced:true,remember:p.remember!==false,next:safeApprovalReturn(p.next)}}catch{/* A normal session may still be valid. */}}
   const user=await deps.getUser(request);if(!user?.localAccess)throw new LoginError('Sign in with your username and password first.',401);
   const account=(await registry()).accounts.find(a=>`password:${a.id}`===user.userId&&!a.disabled&&!a.mustChange);if(!account)throw new LoginError('Please sign in again.',401);
-  return {account,forced:false,remember:(await verifyPayload(cookies(request)['__Host-rama_session']||'','session')).remember===true};
+  return {account,forced:false,remember:(await verifyPayload(cookies(request)['__Host-rama_session']||'','session')).remember===true,next:safeApprovalReturn(new URL(request.url).searchParams.get('next'))};
  }
  async function change(request:Request,ip:string){
-  const data=await input(request);await limit('change-ip/'+digest(ip),15);const {account,forced,remember}=await changeIdentity(request);
+  const data=await input(request);await limit('change-ip/'+digest(ip),15);const {account,forced,remember,next}=await changeIdentity(request);
   if(!passwordValid(data.password))throw new LoginError('Use a password between 15 and 128 characters. A phrase of several words works well.');
   if(!forced&&(typeof data.currentPassword!=='string'||data.currentPassword.length>128||!await matchesPassword(data.currentPassword,account.hash)))throw new LoginError('Your current password is incorrect.',401);
   if(await matchesPassword(data.password,account.hash))throw new LoginError('Choose a different password from your current or temporary password.');
   const hash=await hashPassword(data.password),version=randomUUID();
   const accounts=await edit(list=>list.map(a=>{if(a.id!==account.id)return a;if(a.version!==account.version||a.disabled)throw new LoginError('Your account changed. Please sign in again.',409);return {...a,hash,version,mustChange:false,updated:new Date(now()).toISOString()}}));
-  const updated=accounts.find(a=>a.id===account.id)!;const headers=new Headers({'Content-Type':'application/json','Cache-Control':'no-store'});headers.append('Set-Cookie',await session(updated,remember));headers.append('Set-Cookie',cookie(CHANGE,'',0));return new Response(JSON.stringify({ok:true,redirect:'/'}),{headers});
+  const updated=accounts.find(a=>a.id===account.id)!;const headers=new Headers({'Content-Type':'application/json','Cache-Control':'no-store'});headers.append('Set-Cookie',await session(updated,remember));headers.append('Set-Cookie',cookie(CHANGE,'',0));return new Response(JSON.stringify({ok:true,redirect:next}),{headers});
  }
  const safe=(a:PasswordAccount,state:Workspace)=>({id:a.id,username:accountUsername(a,state),target:a.target,mustChange:a.mustChange,disabled:a.disabled,created:a.created,updated:a.updated});
  async function manage(request:Request){
@@ -85,7 +86,7 @@ export function createPasswordAuth(deps:{store:PasswordStore;getUser:(request:Re
   if(path==='/api/admin/accounts'&&['GET','POST'].includes(request.method))return await manage(request);
   if(path==='/auth/password/login'&&request.method==='POST')return await login(request,ip);
   if(path==='/auth/password/change'&&request.method==='POST')return await change(request,ip);
-  if(path==='/auth/password/status'&&request.method==='GET'){const {account,forced,remember}=await changeIdentity(request);return json({username:accountUsername(account,await deps.workspace()),mustChange:forced})}
+  if(path==='/auth/password/status'&&request.method==='GET'){const {account,forced,remember,next}=await changeIdentity(request);return json({username:accountUsername(account,await deps.workspace()),mustChange:forced})}
   return json({error:'Not found.'},404);
  }catch(error){return error instanceof LoginError?json({error:error.message},error.status):json({error:'Account sign-in is temporarily unavailable. Please try again.'},503)}};
 }

@@ -1,3 +1,5 @@
+import {notifyApprovals} from '../approval-push';
+import {pushEvent} from '../../../lib/approval-push';
 import { listResearchSnapshots, saveResearchSnapshot, parseFolderLink, validateCaseFolder } from './research';
 import { researchExport } from '../../../lib/clinical/research-export';
 import { analyze } from '../../../lib/clinical/research';
@@ -63,7 +65,7 @@ export async function handleClinical(request: Request) {
         }
         if (real && (await inspectClinicalPrivacy(real.google)).some(r => !r.privateToOwner))
             return json({ error: 'Clinical access is paused: both response spreadsheets and the parent folder must be private to the clinical owner. Review their Drive sharing settings.' }, 403);
-        if(url.pathname==='/api/clinical/inbox'&&request.method==='GET')return json({items:await service.inbox()});
+        if(url.pathname==='/api/clinical/inbox'&&request.method==='GET'){const items=await service.inbox();if(!preview){try{await notifyApprovals(items.map(pushEvent),request)}catch{}}return json({items});}
         if (url.pathname === '/api/clinical/records' && request.method === 'GET')
             return json({ records: await service.list() });
         if (url.pathname === '/api/clinical/record' && request.method === 'GET')
@@ -139,8 +141,9 @@ export async function handleClinical(request: Request) {
                 case 'edit': return json(await service.edit(body.id, body.edit));
                 case 'save': return json({ record: await service.save(body.id, body.revision, body.form, false, String(body.reason || '')) });
                 case 'submit': {
-                    await service.save(body.id, body.revision, body.form, true);
-                    return json({ receipt: await service.processSubmission(body.id) });
+                    const saved=await service.save(body.id, body.revision, body.form, true);
+                    let pushWarning=false;if(!preview){try{const result=await notifyApprovals([{kind:'clinical',reference:saved.id,submitted:saved.submittedAt||saved.created}],request);pushWarning=!!result.failed}catch{pushWarning=true}}
+                    return json({ receipt: await service.processSubmission(body.id),...(pushWarning?{pushWarning:true}:{}) });
                 }
                 case 'approve': {
                     const record = await service.approve(body.id, body.revision);

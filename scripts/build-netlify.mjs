@@ -4,7 +4,7 @@ import {mkdirSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const result=spawnSync(process.execPath,['node_modules/vite/bin/vite.js','build','--config','netlify/vite.config.ts'],{stdio:'inherit'});if(result.status!==0)process.exit(result.status||1);
 const assets=readdirSync('netlify-dist/assets').filter(name=>/\.(js|css|woff2?|ttf)$/.test(name)).map(name=>'/assets/'+name);
-assets.push('/rama-dermatology.png','/icons/app-192.png','/icons/app-512.png','/icons/app-maskable-512.png','/icons/apple-touch-icon.png','/icons/favicon-32.png');
+assets.push('/rama-dermatology.png','/icons/app-teal-192.png','/icons/app-teal-512.png','/icons/app-teal-maskable-512.png','/icons/apple-touch-icon-teal.png','/icons/favicon-teal-32.png');
 const worker=readFileSync('public/sw.js','utf8');
 const fingerprint=createHash('sha256').update(worker);
 for(const asset of assets)fingerprint.update(asset).update(readFileSync('netlify-dist'+asset));
