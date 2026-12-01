@@ -93,3 +93,21 @@ test('management status merges as an events-section field without losing unrelat
  latest.timelineStatus='recorded';latest.revision=1;assert.ok(mergeEdit(base,latest,{section:'events',baseRevision:0,changes}).conflict);
  assert.throws(()=>mergeEdit(base,base,{section:'0',baseRevision:0,changes}));
 });
+
+test('answered fields with invalid values and missing variable units remain visible in case reminders',()=>{
+ const r=newRecord('nodule','owner','f1',2026);r.answers.nodule_O=a('2');r.answers.nodule_C=a('-1');
+ assert.ok(caseAttention(r).some(i=>i.field==='nodule_O'&&i.message.includes('unit')));
+ assert.ok(caseAttention(r).some(i=>i.field==='nodule_C'&&i.message.includes('valid number')));
+});
+test('configured custom choices do not become false submission blockers in reminders',()=>{
+ const r=newRecord('ravc','owner','f1',2026);r.answers.ravc_AC=a(['Fictional custom agent']);
+ assert.ok(attention(r).some(i=>i.field==='ravc_AC'&&i.message.includes('supported choice')));
+ assert.ok(!attention(r,{ravc_AC:['Fictional custom agent']}).some(i=>i.field==='ravc_AC'&&i.message.includes('supported choice')));
+});
+test('large session counts receive an advisory without being changed or made invalid',async()=>{
+ const {sessionCountWarning}=await load('usability');
+ assert.match(sessionCountWarning('ravc_AE','1200'),/sessions, not the medication dose/);
+ assert.equal(sessionCountWarning('ravc_AE','12'),'');assert.equal(sessionCountWarning('ravc_dissolution_total','1200'),'');
+ const r=newRecord('ravc','owner','f1',2026);r.answers.ravc_AE=a('1200');
+ const result=validateForm(r,false);assert.equal(result.form.answers.ravc_AE.value,'1200');assert.ok(!result.errors.some(e=>e.field==='ravc_AE'));
+});
