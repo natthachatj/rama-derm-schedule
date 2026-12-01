@@ -28,3 +28,17 @@ test('legacy unavailable statuses never hide LED/HBOT retained text in forms, re
 test('unavailable text without a source snapshot is preserved when manually corrected; deliberate statuses do not get reflagged',()=>{const r=record();r.answers.ravc_AF={state:'not_applicable',value:'เครื่องพัง'};const next=preserveCorrections(r,{...r,answers:{...r.answers,ravc_AF:{state:'none',value:'',details:'Equipment unavailable'}}});assert.match(next.sourceRaw['Total sessions of LED'],/เครื่องพัง/);assert.ok(!reviewIssues(next).some(i=>i.field==='ravc_AF'));});
 test('source-only LED and HBOT originals stay flagged when an old unavailable answer has an empty value',()=>{for(const id of ['ravc_AF','ravc_AG']){const r=record(),f=fields('ravc').find(f=>f.id===id);r.answers[id]={state:'not_applicable',value:''};r.sourceRaw={[f.header]:'ปวดหู — historical explanation'};assert.ok(reviewIssues(r).some(i=>i.field===id));const html=renderToStaticMarkup(React.createElement(ClinicalFields,{form:r,originals:r.sourceRaw,section:5,extraChoices:{},issues:reviewIssues(r),onChange:()=>{}}));assert.match(html,/ปวดหู — historical explanation/);assert.match(html,/<details[^>]*open=""/);}});
 test('anonymous export redacts retained private values even when their status is not recorded and no source snapshot exists',()=>{const r=record();r.answers.ravc_C={state:'not_applicable',value:'Former Private Patient'};r.answers.ravc_AF={state:'not_applicable',value:'Machine unavailable; Former Private Patient'};const json=JSON.stringify(exportModel(r,true));assert.ok(!json.includes('Former Private Patient'));assert.match(json,/Machine unavailable/);});
+
+test('management renders dedicated dissolution and medication entry with an explicit category correction',()=>{
+ const r=newRecord('ravc','owner','f1',2026);r.answers.ravc_dissolution_status=a('Performed');r.answers.ravc_medical_status=a('Performed');r.answers.ravc_AC=a(['Hyaluronidase','Saline']);
+ r.events=[{id:crypto.randomUUID(),type:'Treatment',category:'medication',title:'Dissolution treatment',date:'',datePrecision:'unknown',details:'Fictional preserved note',agent:'Hyaluronidase',amount:'10',unit:'IU'}];
+ const before=structuredClone(r),html=renderToStaticMarkup(React.createElement(ClinicalFields,{form:r,section:5,extraChoices:{},issues:[],onChange:()=>{},onTreatmentEvents:()=>{}}));
+ for(const label of ['Dissolution treatments','Other medications','Saline used as','Diluent only','Confirm: move to dissolution','Medication name','Date unknown','Fictional preserved note','Treatment summary'])assert.ok(html.includes(label),label);
+ assert.deepEqual(r,before);
+});
+test('fixed session quantities render their unit without requiring another dropdown selection',()=>{
+ const r=newRecord('ravc','owner','f1',2026);r.answers.ravc_dissolution_status=a('Performed');r.answers.ravc_AE=a('12');
+ const html=renderToStaticMarkup(React.createElement(ClinicalFields,{form:r,section:5,extraChoices:{},issues:[],onChange:()=>{}}));
+ assert.ok(html.includes('aria-label="Total filler dissolution sessions unit">sessions</span>'));
+ assert.ok(!html.includes('<select aria-label="Total filler dissolution sessions unit"'));
+});

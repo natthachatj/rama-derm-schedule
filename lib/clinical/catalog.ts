@@ -1,7 +1,7 @@
 export type RegistryKind = 'ravc' | 'nodule';
 export const SOURCES = { ravc: { title: 'RAVC complication case', sheetId: '1T9eHLdm84bHKy3uoRY5dsXLEGc_izKhaN3HhtcVd2XI', tab: 'Form Responses 1' }, nodule: { title: 'Injectable-related nodule', sheetId: '13xdpgSqdTvoBkxuYJwYVoMLZRbXXB1KR9sh7SRYNck0', tab: 'Form Responses 1' } } as const;
 export const DRIVE_PARENT = '1fUqfMTRLxfcl_mSKeiLozlNDG1QYWo5P';
-export const FORM_VERSION = 7;
+export const FORM_VERSION = 8;
 export const sectionTitles = ['Patient & referral', 'Injection & history', 'Symptoms & examination', 'Ultrasound', 'Pathology & microbiology', 'Management', 'Follow-up & outcome', 'Other investigations'];
 export type Field = {
     id: string;
@@ -86,6 +86,7 @@ function configureFields(kind: RegistryKind, base: Field[]) {
  const quantity=(id:string,units:string[],integer=false,range=false)=>Object.assign(find(id),{units,integer,range});
  if(kind==='ravc') {
   quantity('D',['years']);quantity('AE',['sessions'],true);quantity('AF',['sessions'],true);quantity('AG',['sessions'],true);
+  add('saline_role','Saline used as',5,'choice',['Diluent only','Separate treatment','Unknown']).condition={field:'ravc_AC',values:['Saline']};
   find('AE').help='Sessions, cycles and treatment days are separate counts. Keep the original description in notes.';
   for(const [prefix,title] of [['dissolution','Filler dissolution'],['led','LED'],['hbot','HBOT']]) {
    add(prefix+'_status',title+' treatment status',5,'choice',['Performed','Not performed','Equipment unavailable','Ongoing','Other'],true);

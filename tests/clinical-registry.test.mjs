@@ -97,3 +97,47 @@ test('skip defers missing treatment details only, retains partial entries, and s
  assert.ok(invalid.errors.some(e=>e.field==='ravc_B'));
  assert.ok(invalid.errors.some(e=>e.message.includes('nonnegative numerical amount')));
 });
+
+test('a complete dissolution entry replaces the separate numerical case total requirement',()=>{
+ const form=complete();form.timelineStatus='recorded';
+ form.answers.ravc_dissolution_status=answer('Performed');form.answers.ravc_AC=answer(['Hyaluronidase']);
+ delete form.answers.ravc_dissolution_total;
+ form.events=[{id:crypto.randomUUID(),type:'Treatment',category:'dissolution',title:'Dissolution',date:'2026-08-03',datePrecision:'day',details:'Fictional treatment description',agent:'Hyaluronidase',amount:'100',unit:'IU'}];
+ assert.deepEqual(validateForm(form,true).errors,[]);
+ form.events[0].amount='';form.events[0].unknownDetails=['dose'];
+ assert.deepEqual(validateForm(form,true).errors,[]);
+ delete form.events[0].unknownDetails;
+ assert.ok(validateForm(form,true).errors.some(e=>e.field==='ravc_dissolution_total'));
+});
+test('saline is excluded from active agent dose requirements only when explicitly marked diluent',()=>{
+ const form=complete();form.timelineStatus='recorded';form.answers.ravc_dissolution_status=answer('Performed');
+ form.answers.ravc_AC=answer(['Hyaluronidase','Saline']);delete form.answers.ravc_dissolution_total;
+ form.events=[{id:crypto.randomUUID(),type:'Treatment',category:'dissolution',title:'Dissolution',date:'',datePrecision:'unknown',details:'',agent:'Hyaluronidase',amount:'100',unit:'IU'}];
+ for(const role of [undefined,'Separate treatment','Unknown']){
+  if(role)form.answers.ravc_saline_role=answer(role);else delete form.answers.ravc_saline_role;
+  assert.ok(validateForm(form,true).errors.some(e=>e.message.includes('each selected agent')));
+ }
+ form.answers.ravc_saline_role=answer('Diluent only');const before=clone(form);
+ assert.deepEqual(validateForm(form,true).errors,[]);assert.deepEqual(form,before);
+ assert.deepEqual(form.answers.ravc_AC.value,['Hyaluronidase','Saline']);
+});
+test('fixed quantity units are filled on save without altering counts or overriding incompatible units',()=>{
+ const form=complete();form.answers.ravc_AE=answer('1200');form.answers.ravc_dissolution_status=answer('Performed');
+ const result=validateForm(form,false,{},false,false,true);assert.equal(result.form.answers.ravc_AE.unit,'sessions');assert.equal(result.form.answers.ravc_AE.value,'1200');assert.equal(form.answers.ravc_AE.unit,undefined);
+ form.answers.ravc_AE.unit='IU';const bad=validateForm(form,true);assert.ok(bad.errors.some(e=>e.field==='ravc_AE'));assert.equal(bad.form.answers.ravc_AE.unit,'IU');
+});
+test('details pending defers absent management counts and required details while rejecting malformed recorded data',()=>{
+ const form=complete();form.timelineStatus='pending';form.answers.ravc_dissolution_status=answer('Performed');
+ delete form.answers.ravc_AE;delete form.answers.ravc_AC;
+ const result=validateForm(form,true);assert.deepEqual(result.errors,[]);assert.ok(result.deferred.some(e=>e.field==='ravc_AE'));
+ form.answers.ravc_AE=answer('-1');assert.ok(validateForm(form,true).errors.some(e=>e.field==='ravc_AE'));
+ form.answers.ravc_AE=answer('2');form.events=[{id:crypto.randomUUID(),type:'Treatment',category:'dissolution',title:'Test',date:'2026-02-30',datePrecision:'day',details:'',agent:'Test agent'}];
+ assert.ok(validateForm(form,true).errors.some(e=>e.field==='events'&&e.message.includes('date')));
+});
+test('pending submissions retain original descriptions, categories and missing medication detail flags through service save',async()=>{
+ const f=fixture(),r=await f.api.create('ravc',2026,'f1'),form=complete();form.timelineStatus='pending';
+ form.answers.ravc_medical_status=answer('Performed');form.answers.ravc_AH=answer('Fictional original medication description');
+ form.events=[{id:crypto.randomUUID(),type:'Treatment',category:'medication',title:'Dissolution treatment',date:'',datePrecision:'unknown',details:'Fictional original note',agent:'Test agent',amount:'20'}];
+ const receipt=await f.api.save(r.id,0,form,true);assert.equal(receipt.status,'submitted');
+ const saved=f.records[0];assert.deepEqual(saved.events,form.events);assert.equal(saved.answers.ravc_AH.value,form.answers.ravc_AH.value);assert.equal(saved.timelineStatus,'pending');
+});

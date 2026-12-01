@@ -64,10 +64,10 @@ export function dissolutionAgents(form: CaseForm): string[] {
     const answer = form.answers.ravc_AC;
     if (form.kind !== 'ravc' || answer?.state !== 'recorded') return [];
     const values = Array.isArray(answer.value) ? answer.value : [answer.value];
-    return [...new Set(values.map(v => v.trim()).filter(v => v && !/^(none|no|not applicable|-)$/i.test(v)))];
+    return [...new Set(values.map(v => v.trim()).filter(v => v && !(v.toLowerCase()==='saline' && form.answers.ravc_saline_role?.state==='recorded' && form.answers.ravc_saline_role.value==='Diluent only') && !/^(none|no|not applicable|-)$/i.test(v)))];
 }
 export const treatmentDetailsPending = 'Treatment details pending';
-export function validateForm(input: unknown, submit = false, extraChoices:Record<string,string[]> = {}, historical = false, managementExempt = false) {
+export function validateForm(input: unknown, submit = false, extraChoices:Record<string,string[]> = {}, historical = false, managementExempt = false, normalizeFixedUnits = false) {
     const f = formSchema.parse(input), allowed = new Set(fields(f.kind).filter(x => !x.system).map(x => x.id));
     for (const k of Object.keys(f.answers))
         if (!allowed.has(k))
@@ -84,6 +84,7 @@ export function validateForm(input: unknown, submit = false, extraChoices:Record
     };
     const agents = dissolutionAgents(f);
     const separateDoses = !historical && agents.length > 1;
+    const hasDissolutionEntries = agents.length > 0 && agents.every(agent => f.events.some(e => e.type==='Treatment' && e.category==='dissolution' && e.agent?.trim().toLowerCase()===agent.toLowerCase() && (e.unknownDetails?.includes('dose') || (e.amount && decimal(e.amount) && e.unit))));
     if (separateDoses) {
         for (const key of ['ravc_dissolution_total', 'ravc_dissolution_unit']) {
             const answer = f.answers[key];
@@ -95,9 +96,12 @@ export function validateForm(input: unknown, submit = false, extraChoices:Record
         if (!visible(field, f.answers))
             continue;
         const a = f.answers[field.id];
+        // A fixed unit is metadata, not a dose conversion. Preserve any explicitly saved unit.
+        if (normalizeFixedUnits && a?.state==='recorded' && !a.unit && field.units?.length===1) a.unit=field.units[0];
         if (submit && field.required && (!a || a.state === 'not_recorded' || a.state === 'recorded' && (!a.value.length || typeof a.value === 'string' && !a.value.trim()))) {
             const message = `${field.label}: provide an answer or explicitly choose an appropriate information status.`;
-            if (field.id === 'ravc_dissolution_total') missingTreatment(field.id, message);
+            if (field.id === 'ravc_dissolution_total') { if (!hasDissolutionEntries) missingTreatment(field.id, message); }
+            else if (field.section===5) missingTreatment(field.id,message);
             else errors.push({ field: field.id, message });
             continue;
         }
@@ -109,7 +113,7 @@ export function validateForm(input: unknown, submit = false, extraChoices:Record
         if(submit && field.condition && !conditionMet(field,f.answers) && text.trim())errors.push({field:field.id,message:field.label+': saved details conflict with the parent answer. Review both answers before submitting.'});
         const problem=malformed(field,a);
         if(problem)errors.push({field:field.id,message:field.label+': '+problem});
-        if(submit && field.units && a.state==='recorded' && !a.unit)errors.push({field:field.id,message:field.label+': select the quantity unit.'});
+        if(submit && field.units && ((!a.unit && field.units.length>1) || (a.unit && !field.units.includes(a.unit))))errors.push({field:field.id,message:field.label+': select a supported quantity unit ('+field.units.join(', ')+').'});
         if(submit && field.options && (Array.isArray(a.value)?a.value:[a.value]).includes('Other') && !(a.details||'').trim())errors.push({field:field.id,message:field.label+': describe Other in the notes.'});
     }
     if (f.kind === 'ravc') {
@@ -160,7 +164,7 @@ export function validateForm(input: unknown, submit = false, extraChoices:Record
             if (!e.agent?.trim() || (!unknown.has('dose') && (!e.amount || !e.unit)) ||
                 (!unknown.has('route') && !e.route) || (!unknown.has('frequency') && !e.frequency?.trim()) ||
                 (!unknown.has('duration') && (!e.duration || !e.durationUnit))) {
-                missingTreatment('events', 'For each medication, enter its name and fill in or mark unknown its dose, route, frequency and duration.');
+                missingTreatment('events', (e.agent?.trim() || e.title || 'Medication')+': enter the medication name and fill in or mark unknown its dose, route, frequency and duration.');
             }
         } else if (e.amount && !e.unit) {
             if (e.type === 'Treatment' && e.category === 'dissolution') missingTreatment('events', 'Select a unit for the recorded dissolution dose.');
